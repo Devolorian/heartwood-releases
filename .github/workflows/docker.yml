@@ -1,0 +1,79 @@
+# When a release is published: an image from its archive, tested, to ghcr.io/devolorian/heartwood.
+# By hand for a release that is there already: Actions, "Docker image", "Run workflow".
+name: Docker image
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release, such as v0.5.1
+        required: true
+  # Changes of the image are tried with the newest release; nothing is published then.
+  pull_request:
+    paths: [docker/**, .github/workflows/docker.yml]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.event_name }}-${{ github.ref }}
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      IMAGE: ghcr.io/devolorian/heartwood
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download the archive
+        run: |
+          [ -n "$TAG" ] || TAG=$(gh release view --json tagName --jq .tagName)
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          # The files may be added after the release was published.
+          for _ in $(seq 60); do
+            gh release download "$TAG" --clobber --pattern 'heartwood-linux-x86_64.tar.gz*' || true
+            [ -f heartwood-linux-x86_64.tar.gz ] && [ -f heartwood-linux-x86_64.tar.gz.sha256 ] && break
+            sleep 60
+          done
+          sha256sum -c heartwood-linux-x86_64.tar.gz.sha256
+
+      - name: Build
+        run: |
+          version=$(docker/build.sh heartwood-linux-x86_64.tar.gz "$IMAGE")
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          [ "v$version" = "$TAG" ] || { echo "the archive of $TAG has version $version"; exit 1; }
+
+      - name: Test
+        run: |
+          command -v psql || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
+          docker/test.sh "$IMAGE"
+
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$IMAGE" "$IMAGE:$VERSION"
+          docker push "$IMAGE:$VERSION"
+          # An older version that is published again must not become the latest.
+          if [ "$(gh release view --json tagName --jq .tagName)" = "$TAG" ]; then
+            docker push "$IMAGE:latest"
+          fi
+
+      - name: Can everybody download it?
+        if: github.event_name != 'pull_request'
+        run: |
+          docker logout ghcr.io
+          docker manifest inspect "$IMAGE:$VERSION" > /dev/null || {
+            echo "::error::The image is published but private. Make it public once: https://github.com/users/Devolorian/packages/container/heartwood/settings, Danger Zone, Change visibility, Public"
+            exit 1
+          }

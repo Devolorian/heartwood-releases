@@ -1,0 +1,15 @@
+# docker compose up -d
+# HEARTWOOD_PASSWORD counts only at the first start; later: alter user postgres password '...'
+services:
+  heartwood:
+    image: ghcr.io/devolorian/heartwood:latest
+    restart: unless-stopped
+    environment:
+      HEARTWOOD_PASSWORD: ${HEARTWOOD_PASSWORD:?set a password for the user postgres}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - heartwood:/var/lib/heartwood
+
+volumes:
+  heartwood:
