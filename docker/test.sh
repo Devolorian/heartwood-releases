@@ -8,7 +8,7 @@ end() { docker rm -fv $n $n-2 >/dev/null 2>&1; docker volume rm $n >/dev/null 2>
 trap end EXIT
 is() { if [ "$2" == "$3" ]; then echo "ok   $1"; else echo "BAD  $1: $2, expected $3"; bad=1; fi; }
 run() { docker run -d --name $n -p 127.0.0.1:$port:5432 "$@" >/dev/null; }
-again() { docker rm -f $n >/dev/null; run "$@"; }
+again() { docker rm -fv $n >/dev/null; run "$@"; }
 healthy() { for _ in $(seq 60); do
         [ "$(docker inspect -f '{{.State.Health.Status}}' $n)" == healthy ] && { echo yes; return; }
         [ "$(docker inspect -f '{{.State.Running}}' $n)" == true ] || break
